@@ -1,0 +1,24 @@
+[project]
+name = "tutorial7"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.pytest.ini_options]
+# Packages (domain, repository, service, notification) live under src/ and are imported directly.
+# (mutmut 3 rejects module names that start with `src.`.)
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.mutmut]
+source_paths = ["src/"]
+do_not_mutate = ["src/domain/*", "src/repository/*", "src/notification/*", "src/service/__init__.py"]
+pytest_add_cli_args_test_selection = ["tests/"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+    "pytest-randomly>=3.15",
+    "mutmut>=3.2",
+]
