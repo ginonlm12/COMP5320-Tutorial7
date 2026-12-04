@@ -357,7 +357,7 @@ def cmd_mutation(args):
         print(s["detail"])
         sys.exit("ERROR: " + s["error"])
     print(f"\nkilled {s['killed']} / survived {s['survived']} / total {s['total']}"
-          f"  ->  mutation score {s['score_pct']}%  (gate: 80%)")
+          f"  ->  mutation score {s['score_pct']}%  (gate: 90%)")
     surv = [m for m in s["mutants"] if m["status"] == "SURVIVED"]
     if surv:
         print("Surviving mutants (see one with: uv run python tools/t7.py mutation --show N):")

@@ -16,7 +16,7 @@ uv run python tools/t7.py mutation --show 16
 
 - **KILLED**: a test failed, so your tests noticed the change. Good.
 - **SURVIVED**: every test still passed, so your tests did not notice.
-- **Mutation score** = killed / total. For example, 17 of 21 is 81.0%.
+- **Mutation score** = killed / total. For example, 19 of 21 is 90.5%.
 - Each mutant has a number (`#16`) and the line it changes. Use that number in your `# HAND-WRITTEN` comments.
 - `--show 16` prints the change as a diff of `job_service.py`, with the real line numbers.
 

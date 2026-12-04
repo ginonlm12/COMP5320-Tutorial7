@@ -1,6 +1,10 @@
 """Service errors. Each carries the HTTP status the API layer returns."""
 
 
+class NotificationError(Exception):
+    """Raised by a notifier when a message cannot be delivered."""
+
+
 class ServiceError(Exception):
     status_code = 500
 

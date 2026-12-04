@@ -103,17 +103,19 @@ See the [mutation testing guide](docs/mutation-guide.md) for how to read the out
 
 You may ask your AI agent to **explain** an uncovered line or a surviving mutant. Then label each survivor in section 2 of `reports/evaluation.md` and **hand-write** a test for each gap, citing the mutant. Finally, answer the three reflection questions in section 4.
 
-**Gate:** mutation score at least **80%**, branch coverage at least **90%**, and at least 2 hand-written tests that each kill a mutant that **survived the AI's suite**. If the AI's suite already kills every mutant, write "No surviving mutants" in section 2 of `reports/evaluation.md`; your hand-written tests must then each target a weakness you named in section 1 (for example a missing boundary or an unchecked state).
+**Gate:** mutation score at least **90%**, branch coverage at least **90%**, and at least 2 hand-written tests that each kill a mutant that **survived the AI's suite**. If the AI's suite already kills every mutant, write "No surviving mutants" in section 2 of `reports/evaluation.md`; your hand-written tests must then each target a weakness you named in section 1 (for example a missing boundary or an unchecked state).
 
 ---
 
 ## Activity 2: AI for Maintenance
 
-Your suite is green, but it only uses mocks, and a mock never "forgets" to save data. Two requests arrive. Your AI agent does the work; you review it.
+Your suite is green, but it only uses mocks, and a mock never "forgets" to save data. Three requests arrive. Your AI agent does the work; you review it.
 
 > **Bug report:** `POST /jobs/{id}/assign` returns 200 and `"assigned"`, but the database still shows UNASSIGNED.
 
 > **Change request:** each technician must be able to choose how they are notified, `PUSH` or `EMAIL`, through a new `notification_preference` field. Next sprint they also want `SMS`.
+
+> **Reliability rule:** a notification can fail (the notifier raises `NotificationError`). The assignment must **stay saved**, and `assign` must still return the job.
 
 ### Step 1: Diagnose and fix the bug
 
@@ -166,6 +168,18 @@ If your AI agent puts the channel choice inside `assign`, tell it to move that l
 
 **Gate:** all tests pass, including `tests/test_ocp.py`.
 
+### Step 4: Notification failure policy
+
+Ask your AI agent to write the failing test **first**: in `tests/test_job_service_integration.py`, real database, notifier mock with `side_effect=NotificationError(...)`, state read through a **fresh connection**. Run it and see it fail. Only then ask for the minimal fix in `assign`.
+
+**You review** and record your findings in `AI_LOG.md`:
+- The test failed before the fix (you saw it).
+- Only `NotificationError` is caught: no bare `except:` or `except Exception`.
+- `send` is still attempted exactly once, and the job is `ASSIGNED` in the database.
+- Failures before saving (403, 404, 409) still raise and never notify.
+
+**Gate:** the new test passes and all other tests still pass.
+
 ---
 
 ## Submission
@@ -184,8 +198,8 @@ Your reports, tests and source are packed automatically. Keep these file names e
 
 | Area | Points |
 |---|---|
-| Activity 1: test quality (evaluation, mutation ≥ 80%, branch ≥ 90%, labelled survivors, reflection) | 40 |
-| Activity 2: maintenance (bug caught and fixed minimally, impact analysis, Strategy with no channel `if`, SMS-in-test) | 35 |
+| Activity 1: test quality (evaluation, mutation ≥ 90%, branch ≥ 90%, labelled survivors, reflection) | 40 |
+| Activity 2: maintenance (bug caught and fixed minimally, impact analysis, Strategy with no channel `if`, SMS-in-test, notification failure policy) | 35 |
 | 4 hand-written tests from Activity 1, each tied to a gap or mutant | 10 |
 | AI log and reflections (complete, honest, includes AI failures) | 15 |
 

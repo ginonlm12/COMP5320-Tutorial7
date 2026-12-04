@@ -1,15 +1,4 @@
-"""AssignJobService: assigns a repair job to a technician.
-
-Rules (from the specification):
-  caller is not a manager          -> 403
-  job does not exist               -> 404
-  technician does not exist        -> 409
-  technician is not available      -> 409
-  job is cancelled                 -> 409
-  job is already assigned          -> 409
-  technician has 3 active jobs     -> 409 (an URGENT job allows up to 4)
-  success                          -> save the assignment, then notify the technician once
-"""
+"""AssignJobService: assigns a repair job to a technician (the business rules are in `assign`)."""
 
 from domain.errors import ConflictError, ForbiddenError, NotFoundError
 from domain.models import ASSIGNED, CANCELLED, MANAGER, URGENT, Caller, Job
