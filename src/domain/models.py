@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 UNASSIGNED = "UNASSIGNED"
 ASSIGNED = "ASSIGNED"
+CANCELLED = "CANCELLED"
+
+NORMAL = "NORMAL"
+URGENT = "URGENT"
 
 MANAGER = "manager"
 STAFF = "staff"
@@ -15,6 +19,7 @@ class Job:
     title: str
     status: str = UNASSIGNED
     assignee_id: int | None = None
+    priority: str = NORMAL
 
 
 @dataclass

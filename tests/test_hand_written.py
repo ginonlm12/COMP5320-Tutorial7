@@ -44,9 +44,9 @@ class TestAssignJobService(unittest.TestCase):
         """TODO 1: the boundary. A technician with exactly 3 active jobs is rejected with 409."""
         self.skipTest("TODO 1: Arrange a technician with 3 active jobs, Act, Assert ConflictError")
 
-    def test_accepts_technician_with_two_active_jobs(self) -> None:
-        """TODO 2: the other side of the boundary. 2 active jobs is still allowed."""
-        self.skipTest("TODO 2: Arrange a technician with 2 active jobs, Act, Assert the job is assigned")
+    def test_urgent_job_limit_is_four_active_jobs(self) -> None:
+        """TODO 2: a rule the AI prompt never mentioned. Read the service: what limit applies to an URGENT job?"""
+        self.skipTest("TODO 2: URGENT job with 3 active jobs is assigned; with 4 it is rejected (409)")
 
     def test_no_notification_when_technician_unavailable(self) -> None:
         """TODO 3: a failed assignment must not notify anyone."""

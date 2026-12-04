@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
     status TEXT NOT NULL,
-    assignee_id INTEGER
+    assignee_id INTEGER,
+    priority TEXT NOT NULL DEFAULT 'NORMAL'
 );
 CREATE TABLE IF NOT EXISTS technicians (
     id INTEGER PRIMARY KEY,
@@ -29,8 +30,8 @@ class SqliteJobRepository:
 
     def add_job(self, job: Job) -> None:
         self._conn.execute(
-            "INSERT INTO jobs (id, title, status, assignee_id) VALUES (?, ?, ?, ?)",
-            (job.id, job.title, job.status, job.assignee_id),
+            "INSERT INTO jobs (id, title, status, assignee_id, priority) VALUES (?, ?, ?, ?, ?)",
+            (job.id, job.title, job.status, job.assignee_id, job.priority),
         )
         self._conn.commit()
 
@@ -45,7 +46,7 @@ class SqliteJobRepository:
         row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if row is None:
             return None
-        return Job(row["id"], row["title"], row["status"], row["assignee_id"])
+        return Job(row["id"], row["title"], row["status"], row["assignee_id"], row["priority"])
 
     def get_technician(self, technician_id: int) -> Technician | None:
         row = self._conn.execute(
