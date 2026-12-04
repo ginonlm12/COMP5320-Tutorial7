@@ -94,9 +94,9 @@ Then hand-write the missing checks **without asking your AI agent**. Start with 
 Each surviving mutant is a change your tests did not notice; coverage shows which lines never ran.
 
 ```bash
+uv run pytest --cov=src/service --cov-branch --cov-report=term-missing --cov-fail-under=90
 uv run python tools/t7.py mutation                 # killed / survived / total, score, survivors
 uv run python tools/t7.py mutation --show 16       # what mutant #16 changes
-uv run pytest --cov=src/service --cov-branch --cov-report=term-missing --cov-fail-under=90
 ```
 
 See the [mutation testing guide](docs/mutation-guide.md) for how to read the output. Re-run `t7.py mutation` after every change to your tests.
