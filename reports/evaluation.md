@@ -9,13 +9,13 @@ Cite real test names (for example `test_assign_...`) and what you saw.
 | Criterion | Finding (cite test names) |
 |-----------|---------------------------|
 | Assertion strength (any `is not None` only?) | |
-| Boundary coverage (2, 3, 4 active jobs?) | |
+| Boundary coverage (2, 3, 4 active jobs? URGENT jobs? CANCELLED jobs?) | |
 | Notification verification (`assert_called_once_with` vs `assert_called`; negative cases?) | |
 | Isolation (random order, shared state?) | |
 
 ## 2. Surviving mutants
 
-Label each with exactly one of: `weak assertion`, `missing test`, `equivalent`, `spec gap`. Give a reason.
+Label each with exactly one of: `weak assertion`, `missing test`, `equivalent`, `spec gap`. Give a reason. If the AI's suite left no survivors, write "No surviving mutants" here instead.
 
 | Mutant id | Diff (what changed) | Label | Reason |
 |-----------|---------------------|-------|--------|

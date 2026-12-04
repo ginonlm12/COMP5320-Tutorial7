@@ -21,7 +21,7 @@ COMP5320-Tutorial7/
 └── tools/t7.py                   # packs your work into submission.json
 ```
 
-`uv run pytest` runs `tests/`. The four unfinished tests in `test_hand_written.py` are **skipped** (not failing) until you complete them, so `mutmut` can run on the starter.
+`uv run pytest` runs `tests/`. The four unfinished tests in `test_hand_written.py` are **skipped** (not failing) until you complete them, so mutation testing can run on the starter (it needs every test to pass).
 
 ## Files you will read
 

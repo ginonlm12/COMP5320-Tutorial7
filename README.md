@@ -4,17 +4,28 @@ Use an AI agent to generate and evaluate a test suite, use it to catch a real bu
 
 **Individual.** Treat your AI agent like an inexperienced junior engineer: it assists, you decide.
 
+This tutorial adapts Tutorial 7 of the textbook, but its code, files and steps are different. **Follow this README**; use the book only as background reading.
+
 ## Setup
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use Python 3.14 or later. Run all commands from the repository root (`COMP5320-Tutorial7/`):
+Everything works on **Windows, macOS and Linux**. You do not need to change your system Python (for example, Ubuntu 24.04 ships Python 3.12): `uv` installs Python 3.14 just for this project.
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal:
+   - macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+   - Windows (PowerShell): `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
+2. From the repository root (`COMP5320-Tutorial7/`), run:
 
 ```bash
-uv sync
+uv python install 3.14
+uv sync                             # uses Python 3.14 (pinned in .python-version)
+uv run python --version             # must print Python 3.14.x
 uv run pytest --version
 uv run python tools/t7.py init      # snapshot the starter BEFORE you change anything
 ```
 
 Run `init` **once, before fixing any bug**. It saves the starting `src/` as your baseline, which the grader needs to check that your new tests fail first.
+
+The `make` shortcuts in the docs (`make verify`, `make mutation`, `make pack`) are optional. On Windows, where `make` is usually not installed, run the `uv run ...` command shown next to each one.
 
 Reference files in `docs/`:
 - [Rules](docs/rules.md): honest AI use, human-only work, no blind accept, gates. **Read first.**
@@ -59,7 +70,7 @@ Give your AI agent this prompt. You may adapt it, but keep the requirements:
 
 > Read `src/service/job_service.py` and the repository classes. Write `tests/test_job_service.py` with pytest. Use fixtures for a mock repository, mock notifier, sample job and sample technician; use `unittest.mock.MagicMock`, no real database. Cover: success; 403; 404; 409 (technician missing, unavailable, job already assigned, 3 active jobs). `notifier.send` must be called exactly once on success and never on failure. Use descriptive test names.
 
-Check it runs with `uv run pytest tests/test_job_service.py -q`. Then, in a **second terminal**, run `uv run mutmut run` (usually under a minute) and keep working. Log this interaction in `AI_LOG.md`.
+Check it runs with `uv run pytest tests/test_job_service.py -q`. Then run `uv run python tools/t7.py mutation` (about 10 seconds) to see the starting mutation score. Log this interaction in `AI_LOG.md`.
 
 **Gate:** `uv run pytest -p randomly -q` passes 3 times in a row. (`pytest-randomly` shuffles the test order, so a test that secretly depends on another fails.)
 
@@ -80,19 +91,19 @@ Then hand-write the missing checks **without asking your AI agent**. Start with 
 
 ### Step 3: Coverage and mutation analysis (HUMAN-ONLY: the tests)
 
-By now `mutmut` has finished. Each surviving mutant is a change your tests did not notice; coverage shows which lines never ran.
+Each surviving mutant is a change your tests did not notice; coverage shows which lines never ran.
 
 ```bash
 uv run python tools/t7.py mutation                 # killed / survived / total, score, survivors
-uv run mutmut show "<full name of a survivor>"     # what the change was
+uv run python tools/t7.py mutation --show 16       # what mutant #16 changes
 uv run pytest --cov=src/service --cov-branch --cov-report=term-missing --cov-fail-under=90
 ```
 
-See the [mutation testing guide](docs/mutation-guide.md) for how to read the output. After adding tests, always re-run with `t7.py mutation`, not plain `mutmut run`.
+See the [mutation testing guide](docs/mutation-guide.md) for how to read the output. Re-run `t7.py mutation` after every change to your tests.
 
 You may ask your AI agent to **explain** an uncovered line or a surviving mutant. Then label each survivor in section 2 of `reports/evaluation.md` and **hand-write** a test for each gap, citing the mutant. Finally, answer the three reflection questions in section 4.
 
-**Gate:** mutation score at least **80%**, branch coverage at least **90%**, and at least 2 killed mutants killed by your hand-written tests.
+**Gate:** mutation score at least **80%**, branch coverage at least **90%**, and at least 2 hand-written tests that each kill a mutant that **survived the AI's suite**. If the AI's suite already kills every mutant, write "No surviving mutants" in section 2 of `reports/evaluation.md`; your hand-written tests must then each target a weakness you named in section 1 (for example a missing boundary or an unchecked state).
 
 ---
 

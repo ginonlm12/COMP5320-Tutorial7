@@ -4,14 +4,15 @@
 Commands (run from the project root):
   python tools/t7.py init            snapshot src/ as the baseline (run BEFORE fixing any bug)
   python tools/t7.py pack            collect files, run checks, write submission.json
-  python tools/t7.py pack --fast     same, but skip mutmut (slow)
+  python tools/t7.py pack --fast     same, but skip the mutation run
   python tools/t7.py watch           re-pack (fast) whenever a tracked file changes
-  python tools/t7.py mutation        clean mutation run, prints the mutation score and the survivors
+  python tools/t7.py mutation        mutation testing of src/service/job_service.py: score and survivors
+  python tools/t7.py mutation --show N   show what mutant #N changes
   python tools/t7.py diff            show what you changed in src/ since `init`
 
 Submit exactly two files: submission.json and AI_LOG.md.
 """
-import argparse, hashlib, json, re, shutil, subprocess, sys, time, xml.etree.ElementTree as ET
+import argparse, ast, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,7 +20,7 @@ ROOT = Path.cwd()
 BASELINE = ROOT / ".t7" / "baseline.json"
 OUT = ROOT / "submission.json"
 TRACK_GLOBS = ["src/**/*.py", "tests/**/*.py", "reports/*.md", "pyproject.toml", ".importlinter", "Makefile", "AI_LOG.md"]
-SKIP = {"__pycache__", ".venv", ".t7", ".git", ".mutmut-cache", "mutants"}
+SKIP = {"__pycache__", ".venv", ".t7", ".git"}
 
 
 def tracked(globs=TRACK_GLOBS):
@@ -63,21 +64,176 @@ def hand_written():
     return found
 
 
-def mutation():
-    code, _ = run([sys.executable, "-m", "mutmut", "--version"], 30)
-    if code is None or code != 0:
-        return {"ran": False, "note": "mutmut not available"}
-    run([sys.executable, "-m", "mutmut", "run"], 1800)
-    res = run([sys.executable, "-m", "mutmut", "results"], 60)[1]
-    run([sys.executable, "-m", "mutmut", "export-cicd-stats"], 60)
-    score = None
+MUT_TARGET = "src/service/job_service.py"
+MUT_JSON = ROOT / ".t7" / "mutation.json"
+_SWAP = {ast.GtE: ast.Gt, ast.Gt: ast.GtE, ast.LtE: ast.Lt, ast.Lt: ast.LtE, ast.Eq: ast.NotEq, ast.NotEq: ast.Eq,
+         ast.Is: ast.IsNot, ast.IsNot: ast.Is, ast.In: ast.NotIn, ast.NotIn: ast.In}
+_BIN = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Div, ast.Div: ast.Mult}
+
+
+class _Mutator(ast.NodeTransformer):
+    """Walks the module in source order. Counts every place a mutation is possible; applies only number `target`."""
+
+    def __init__(self, target=None):
+        self.target, self.n, self.sites, self.hit = target, 0, [], None
+
+    def _site(self, node, desc, repl):
+        """Register a possible mutation; `repl` is the source text that replaces `node` in the mutant."""
+        self.n += 1
+        self.sites.append((self.n, getattr(node, "lineno", 0), desc))
+        if self.n == self.target:
+            self.hit = (node, repl() if callable(repl) else repl)
+            return True
+        return False
+
+    def _docstrings(self, node):
+        for n in ast.walk(node):
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body:
+                first = n.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                    first._t7_doc = True
+
+    def run(self, tree):
+        self._docstrings(tree)
+        return self.visit(tree)
+
+    def visit_Expr(self, node):
+        if getattr(node, "_t7_doc", False):
+            return node
+        if isinstance(node.value, ast.Call) and self._site(node, f"delete the call `{ast.unparse(node.value)[:60]}`", "pass"):
+            return ast.copy_location(ast.Pass(), node)
+        return self.generic_visit(node)
+
+    def visit_Return(self, node):
+        if node.value is not None and not (isinstance(node.value, ast.Constant) and node.value.value is None):
+            if self._site(node, f"`return {ast.unparse(node.value)[:50]}` -> `return None`", "return None"):
+                return ast.copy_location(ast.Return(value=ast.Constant(None)), node)
+        return self.generic_visit(node)
+
+    def visit_Compare(self, node):
+        for i, op in enumerate(node.ops):
+            new = _SWAP.get(type(op))
+            if new:
+                after = ast.unparse(ast.Compare(node.left, [new() if j == i else o for j, o in enumerate(node.ops)], node.comparators))
+                if self._site(node, f"`{ast.unparse(node)}` -> `{after}`", after):
+                    node.ops[i] = new()
+                    return node
+        return self.generic_visit(node)
+
+    def visit_UnaryOp(self, node):
+        if isinstance(node.op, ast.Not) and self._site(node, f"`{ast.unparse(node)}` -> `{ast.unparse(node.operand)}`", lambda: ast.unparse(node.operand)):
+            return node.operand
+        return self.generic_visit(node)
+
+    def visit_BoolOp(self, node):
+        swapped = ast.BoolOp(ast.Or() if isinstance(node.op, ast.And) else ast.And(), node.values)
+        if self._site(node, f"`{type(node.op).__name__.lower()}` -> `{'or' if isinstance(node.op, ast.And) else 'and'}`",
+                      lambda: "(" + ast.unparse(swapped) + ")"):
+            return swapped
+        return self.generic_visit(node)
+
+    def visit_BinOp(self, node):
+        new = _BIN.get(type(node.op))
+        swapped = ast.BinOp(node.left, new(), node.right) if new else None
+        if new and self._site(node, f"`{ast.unparse(node)}` -> `{ast.unparse(swapped)}`", lambda: "(" + ast.unparse(swapped) + ")"):
+            return swapped
+        return self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        v = node.value
+        if isinstance(v, bool) or v is None:
+            return node
+        if isinstance(v, int) and self._site(node, f"`{v}` -> `{v + 1}`", str(v + 1)):
+            return ast.copy_location(ast.Constant(v + 1), node)
+        if isinstance(v, str) and self._site(node, f"string {v[:40]!r} -> None", "None"):
+            return ast.copy_location(ast.Constant(None), node)
+        return node
+
+    def visit_JoinedStr(self, node):
+        if self._site(node, f"f-string `{ast.unparse(node)[:50]}` -> None", "None"):
+            return ast.copy_location(ast.Constant(None), node)
+        return node  # do not mutate the pieces inside an f-string
+
+
+def mutants(source):
+    """[(id, line, description)] for every mutant of `source`, in source order."""
+    m = _Mutator()
+    m.run(ast.parse(source))
+    return m.sites
+
+
+def mutant_source(source, k):
+    """The original source with only mutant k's text replaced: formatting and line numbers stay the same."""
+    m = _Mutator(k)
+    m.run(ast.parse(source))
+    node, repl = m.hit
+    lines = source.splitlines(keepends=True)
+    first, last = lines[node.lineno - 1].encode(), lines[node.end_lineno - 1].encode()  # col offsets are UTF-8 bytes
+    head, tail = first[:node.col_offset].decode(), last[node.end_col_offset:].decode()
+    out = "".join(lines[:node.lineno - 1]) + head + repl + tail + "".join(lines[node.end_lineno:])
+    ast.parse(out)  # a mutant must still be valid Python
+    return out
+
+
+def mutant_diff(source, k):
+    a = source.splitlines()
+    b = mutant_source(source, k).splitlines()
+    return "\n".join(difflib.unified_diff(a, b, f"original/{MUT_TARGET}", f"mutant_{k}/{MUT_TARGET}", lineterm="", n=2))
+
+
+def _pytest(cwd, timeout):
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
-        st = json.loads((ROOT / "mutants" / "mutmut-cicd-stats.json").read_text())
-        score = round(100 * st["killed"] / st["total"], 1) if st["total"] else None
-    except Exception:
-        pass
-    return {"ran": True, "score_pct": score, "raw_results": res[-4000:],
-            "note": None if score is not None else "score not parseable; grader must re-run mutmut"}
+        r = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:randomly", "-p", "no:cacheprovider", "tests"],
+                           cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return "timeout", ""
+
+
+def run_mutation(verbose=True):
+    """Mutation testing of MUT_TARGET on a temporary copy of the project (the working tree is never changed)."""
+    target = ROOT / MUT_TARGET
+    source = target.read_text(encoding="utf-8")
+    sites = mutants(source)
+    tmp = Path(tempfile.mkdtemp(prefix="t7mut_"))
+    try:
+        for part in ("src", "tests"):
+            shutil.copytree(ROOT / part, tmp / part, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+        shutil.copy2(ROOT / "pyproject.toml", tmp / "pyproject.toml")
+        t0 = time.time()
+        code, out = _pytest(tmp, 300)
+        if code != 0:
+            return {"ok": False, "error": "your tests must all pass before mutation testing; fix or finish them first",
+                    "detail": out[-2000:]}
+        limit = max(30, 10 * (time.time() - t0))  # a mutant that hangs counts as killed (timeout)
+        results = []
+        for k, line, desc in sites:
+            (tmp / MUT_TARGET).write_text(mutant_source(source, k), encoding="utf-8")
+            code, _ = _pytest(tmp, limit)
+            status = "SURVIVED" if code == 0 else "KILLED"  # any failure, error or timeout kills the mutant
+            results.append({"id": k, "line": line, "change": desc, "status": status})
+            if verbose:
+                print(f"  #{k:<3} line {line:<4} {status:<8} {desc}", flush=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    killed = sum(r["status"] == "KILLED" for r in results)
+    total = len(results)
+    summary = {"ok": True, "target": MUT_TARGET, "total": total, "killed": killed, "survived": total - killed,
+               "score_pct": round(100 * killed / total, 1) if total else None, "mutants": results,
+               "ran_at": datetime.now(timezone.utc).isoformat()}
+    MUT_JSON.parent.mkdir(exist_ok=True)
+    MUT_JSON.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return summary
+
+
+def mutation():
+    """Used by `pack`: run the mutation tool and keep only the summary."""
+    s = run_mutation(verbose=False)
+    if not s.get("ok"):
+        return {"ran": True, "score_pct": None, "note": s.get("error")}
+    return {"ran": True, "score_pct": s["score_pct"], "killed": s["killed"], "total": s["total"],
+            "survivors": [m["id"] for m in s["mutants"] if m["status"] == "SURVIVED"], "note": None}
 
 
 def evidence(fast):
@@ -161,31 +317,48 @@ def cmd_pack(args, fast=None):
     if not base: warn.append("no baseline: run `init` BEFORE fixing bugs, or 'test fails first' cannot be graded")
     if not sub["ai_log"]["exists"]: warn.append("AI_LOG.md missing (total score capped at 60%)")
     if len(sub["hand_written_tests"]) < 4: warn.append(f"only {len(sub['hand_written_tests'])} HAND-WRITTEN tests (need 4)")
+    tests = sub["evidence"].get("pytest_all", {})
+    if tests.get("exit_code") != 0:
+        warn.append("tests are FAILING (or did not run): fix them before submitting; the grader re-runs every test")
+    mut = sub["evidence"].get("mutation", {})
+    if mut.get("ran") and mut.get("score_pct") is None:
+        warn.append(f"mutation testing did not run: {mut.get('note')}")
     sub["warnings"] = warn
     OUT.write_text(json.dumps(sub, indent=2, ensure_ascii=False))
     print(f"wrote {OUT.name}: {len(files)} files, {len(sub['hand_written_tests'])} hand-written tests")
-    for w in warn: print("WARNING:", w)
+    if fast:
+        print("NOTE: --fast skipped mutation testing; run `pack` without --fast before you submit")
+    for w in warn:
+        print("WARNING:", w)
+    if warn:
+        print("NOT READY: fix the warnings above, then run pack again")
+    elif fast:
+        print("Packed for a quick check only. Before submitting, run pack without --fast")
+    else:
+        print("Ready to submit: submission.json and AI_LOG.md")
 
 
 def cmd_mutation(args):
-    """Clean mutation run: mutmut only re-tests mutants whose source changed, so delete its cache first."""
-    shutil.rmtree(ROOT / "mutants", ignore_errors=True)
-    code, out = run([sys.executable, "-m", "mutmut", "run"], 1800)
-    if code is None:
-        sys.exit(out)
-    run([sys.executable, "-m", "mutmut", "export-cicd-stats"], 60)
-    try:
-        st = json.loads((ROOT / "mutants" / "mutmut-cicd-stats.json").read_text())
-    except Exception:
-        sys.exit("mutmut ran but no stats were produced; run `uv run mutmut results` to see what happened")
-    total = st["total"] or 1
-    print(f"killed {st['killed']} / survived {st['survived']} / total {st['total']}"
-          f"  ->  mutation score {100 * st['killed'] / total:.1f}%  (gate: 80%)")
-    survivors = [l.strip().split(":")[0] for l in run([sys.executable, "-m", "mutmut", "results"], 60)[1].splitlines() if "survived" in l]
-    if survivors:
-        print("surviving mutants (use the full name with `uv run mutmut show <name>`):")
-        for name in survivors:
-            print("  ", name)
+    """Run the built-in mutation tool (works on Windows, macOS and Linux), or show one mutant with --show N."""
+    source = (ROOT / MUT_TARGET).read_text(encoding="utf-8")
+    if args.show is not None:
+        ids = [k for k, _, _ in mutants(source)]
+        if args.show not in ids:
+            sys.exit(f"no mutant #{args.show}: mutants are numbered 1 to {len(ids)}")
+        print(mutant_diff(source, args.show))
+        return
+    print(f"Mutation testing {MUT_TARGET}: {len(mutants(source))} mutants")
+    s = run_mutation(verbose=True)
+    if not s.get("ok"):
+        print(s["detail"])
+        sys.exit("ERROR: " + s["error"])
+    print(f"\nkilled {s['killed']} / survived {s['survived']} / total {s['total']}"
+          f"  ->  mutation score {s['score_pct']}%  (gate: 80%)")
+    surv = [m for m in s["mutants"] if m["status"] == "SURVIVED"]
+    if surv:
+        print("Surviving mutants (see one with: uv run python tools/t7.py mutation --show N):")
+        for m in surv:
+            print(f"  #{m['id']:<3} line {m['line']:<4} {m['change']}")
 
 
 def cmd_diff(args):
@@ -224,7 +397,7 @@ if __name__ == "__main__":
     i = sp.add_parser("init"); i.add_argument("--force", action="store_true"); i.set_defaults(f=cmd_init)
     k = sp.add_parser("pack"); k.add_argument("--fast", action="store_true"); k.set_defaults(f=cmd_pack)
     w = sp.add_parser("watch"); w.set_defaults(f=cmd_watch)
-    m = sp.add_parser("mutation"); m.set_defaults(f=cmd_mutation)
+    m = sp.add_parser("mutation"); m.add_argument("--show", type=int, metavar="N"); m.set_defaults(f=cmd_mutation)
     d = sp.add_parser("diff"); d.set_defaults(f=cmd_diff)
     a = ap.parse_args()
     a.f(a)

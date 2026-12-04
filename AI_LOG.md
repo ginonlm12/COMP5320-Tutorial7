@@ -7,7 +7,7 @@ For accepted or modified output, **Reason** and **Verification** must be specifi
 
 | # | Time | Activity/Step | Prompt (short) | What the AI returned | Decision | Reason | Verification |
 |---|------|---------------|----------------|----------------------|----------|--------|--------------|
-| 1 | 0:02 | A1-S1 | Write tests/test_job_service.py for all rules | (example) 14 tests, 3 only assert `is not None` | modified | Assertions too weak to catch a wrong status | Re-ran pytest; ran mutmut and saw survivors |
+| 1 | 0:02 | A1-S1 | Write tests/test_job_service.py for all rules | (example) 14 tests, 3 only assert `is not None` | modified | Assertions too weak to catch a wrong status | Re-ran pytest; ran the mutation tool and saw survivors |
 
 ## Summary (fill in at the end)
 
