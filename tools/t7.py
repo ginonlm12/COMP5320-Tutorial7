@@ -21,6 +21,10 @@ BASELINE = ROOT / ".t7" / "baseline.json"
 OUT = ROOT / "submission.json"
 TRACK_GLOBS = ["src/**/*.py", "tests/**/*.py", "reports/*.md", "pyproject.toml", ".importlinter", "Makefile", "AI_LOG.md"]
 SKIP = {"__pycache__", ".venv", ".t7", ".git"}
+# Windows consoles and subprocess pipes default to a legacy code page: force UTF-8 so no output can crash the tool.
+_TEXT = {"encoding": "utf-8", "errors": "replace"}
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 def tracked(globs=TRACK_GLOBS):
@@ -38,7 +42,7 @@ def read(p):
 
 def run(cmd, timeout=900):
     try:
-        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout, **_TEXT)
         return r.returncode, (r.stdout + r.stderr)
     except FileNotFoundError:
         return None, f"command not found: {cmd[0]}"
@@ -182,10 +186,10 @@ def mutant_diff(source, k):
 
 
 def _pytest(cwd, timeout):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
     try:
         r = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:randomly", "-p", "no:cacheprovider", "tests"],
-                           cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+                           cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env, **_TEXT)
         return r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         return "timeout", ""
@@ -245,7 +249,7 @@ def evidence(fast):
     code, out = run([sys.executable, "-m", "pytest", "-q", "--no-header", "--cov=src/service",
                      "--cov-branch", f"--cov-report=json:{cov_json}"])
     try:
-        ev["branch_coverage_pct"] = round(json.loads(cov_json.read_text())["totals"]["percent_covered"], 1)
+        ev["branch_coverage_pct"] = round(json.loads(cov_json.read_text(encoding="utf-8"))["totals"]["percent_covered"], 1)
     except Exception:
         ev["branch_coverage_pct"] = None
     conc = ROOT / "tests" / "test_concurrency.py"
@@ -275,7 +279,7 @@ def stamp_log():
         return None
     body = log_body(read(p))
     h = hashlib.sha256(body.encode()).hexdigest()
-    p.write_text(body + f"\n{LOG_MARK} {h} (written by tools/t7.py pack, you can ignore this line) -->\n", encoding="utf-8")
+    p.write_text(body + f"\n{LOG_MARK} {h} (written by tools/t7.py pack, you can ignore this line) -->\n", encoding="utf-8", newline="\n")
     return h
 
 
@@ -294,14 +298,14 @@ def cmd_init(args):
     BASELINE.parent.mkdir(exist_ok=True)
     tmpl = {rel: read(p) for rel, p in tracked(["reports/*.md", "AI_LOG.md"]).items()}
     BASELINE.write_text(json.dumps({"taken_at": datetime.now(timezone.utc).isoformat(), "files": snap,
-                                    "templates": tmpl}, indent=2))
+                                    "templates": tmpl}, indent=2), encoding="utf-8")
     print(f"baseline saved: {len(snap)} files in {BASELINE}")
 
 
 def cmd_pack(args, fast=None):
     fast = args.fast if fast is None else fast
     files = {rel: read(p) for rel, p in tracked().items() if rel != "AI_LOG.md"}
-    base = json.loads(BASELINE.read_text()) if BASELINE.exists() else None
+    base = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else None
     sub = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "files": files,
@@ -324,7 +328,7 @@ def cmd_pack(args, fast=None):
     if mut.get("ran") and mut.get("score_pct") is None:
         warn.append(f"mutation testing did not run: {mut.get('note')}")
     sub["warnings"] = warn
-    OUT.write_text(json.dumps(sub, indent=2, ensure_ascii=False))
+    OUT.write_text(json.dumps(sub, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"wrote {OUT.name}: {len(files)} files, {len(sub['hand_written_tests'])} hand-written tests")
     if fast:
         print("NOTE: --fast skipped mutation testing; run `pack` without --fast before you submit")
@@ -366,7 +370,7 @@ def cmd_diff(args):
     import difflib
     if not BASELINE.exists():
         sys.exit("no baseline: run `init` first (before changing anything)")
-    base = json.loads(BASELINE.read_text())["files"]
+    base = json.loads(BASELINE.read_text(encoding="utf-8"))["files"]
     now = {rel: read(p) for rel, p in tracked(["src/**/*.py"]).items()}
     shown = False
     for rel in sorted(set(base) | set(now)):
